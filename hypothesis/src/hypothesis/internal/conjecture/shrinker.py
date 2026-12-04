@@ -827,7 +827,10 @@ class Shrinker:
 
         prefix = nodes[:i] + (nodes[i].copy(with_value=v),)
         initial = self.shrink_target
-        spans = self.spans_starting_at[i]
+        # Pair spans by the choice they start at. An index taken from the shrink
+        # target is not valid on a re-randomised attempt, which can have fewer
+        # spans (#4977) or can use that index for a different span.
+        initial_spans = tuple(initial.spans[j] for j in self.spans_starting_at[i])
         for _ in range(3):
             random_attempt = self.engine.cached_test_function(
                 [n.value for n in prefix], extend=len(nodes)
@@ -835,9 +838,12 @@ class Shrinker:
             if random_attempt.status < Status.VALID:
                 continue
             self.incorporate_test_data(random_attempt)
-            for j in spans:
-                initial_span = initial.spans[j]
-                attempt_span = random_attempt.spans[j]
+            attempt_spans = tuple(
+                span for span in random_attempt.spans if span.start == i
+            )
+            for initial_span, attempt_span in zip(
+                initial_spans, attempt_spans, strict=False
+            ):
                 contents = random_attempt.nodes[attempt_span.start : attempt_span.end]
                 self.consider_new_nodes(
                     nodes[:i] + contents + nodes[initial_span.end :]

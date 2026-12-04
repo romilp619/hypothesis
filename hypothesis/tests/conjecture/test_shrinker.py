@@ -18,7 +18,7 @@ from hypothesis import HealthCheck, assume, example, given, settings, strategies
 from hypothesis.control import BuildContext
 from hypothesis.errors import CannotInvert
 from hypothesis.internal.compat import PYPY
-from hypothesis.internal.conjecture.data import ChoiceNode, ConjectureData
+from hypothesis.internal.conjecture.data import ChoiceNode, ConjectureData, Status
 from hypothesis.internal.conjecture.datatree import compute_max_children
 from hypothesis.internal.conjecture.engine import ConjectureRunner
 from hypothesis.internal.conjecture.shrinker import (
@@ -815,6 +815,44 @@ def test_shrinking_one_of_with_same_shape():
 
     shrinker.initial_coarse_reduction()
     assert shrinker.choices == (1, 0)
+
+
+def test_try_lower_node_as_alternative_with_fewer_spans(monkeypatch):
+    # Span indices in spans_starting_at belong to the shrink target. A
+    # re-randomised attempt can have fewer spans, and using those indices on
+    # it raised IndexError (#4977).
+    @shrinking_from((1, 2))
+    def shrinker(data: ConjectureData):
+        if data.draw_integer(0, 1) == 0:
+            return
+        for _ in range(5):
+            data.start_span(SOME_LABEL)
+        value = data.draw_integer(0, 5)
+        for _ in range(5):
+            data.stop_span()
+        if value >= 2:
+            data.mark_interesting(interesting_origin())
+
+    # The other branch of this test function: a real, shorter result.
+    short = shrinker.engine.cached_test_function((0,))
+    assert short.status >= Status.VALID
+    i = 1
+    assert max(shrinker.spans_starting_at[i]) >= len(short.spans)
+
+    real = shrinker.engine.cached_test_function
+
+    def cached(choices, *, extend=0, error_on_discard=False):
+        if extend:
+            return short
+        return real(choices, extend=extend, error_on_discard=error_on_discard)
+
+    monkeypatch.setattr(shrinker.engine, "cached_test_function", cached)
+
+    # Node 1's spans are past the end of the short attempt.
+    assert shrinker.try_lower_node_as_alternative(i, 0) is False
+    # Node 0 still has a span the short attempt can be paired with.
+    assert shrinker.try_lower_node_as_alternative(0, 0) is False
+    assert shrinker.choices == (1, 2)
 
 
 @pytest.mark.parametrize("invert", [False, True])  # cover the negative case
